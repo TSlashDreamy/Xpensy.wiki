@@ -240,8 +240,7 @@ CREATE TABLE public.expenses (
 
 ## DB Schema vizualization
 
-TODO: WE NEED TO UPDATE PREVIEW SOON
-![Xpensy DB Schema vizualization](./assets/db-schema-vizualization.svg)
+![Xpensy DB Schema vizualization](https://raw.githubusercontent.com/TSlashDreamy/Xpensy/f99304a556e19fced07bb0ae5a752c42ab1c0770/docs/assets/db-schema-vizualization.svg)
 
 # How the UI Queries This Data
 Because the database is normalized this way, writing the frontend logic becomes incredibly clean. You only need two primary queries to power the whole application:
