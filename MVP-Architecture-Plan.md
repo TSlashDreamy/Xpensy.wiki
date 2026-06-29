@@ -1,6 +1,6 @@
-# Xpesny — MVP Architecture & Implementation Plan
+# Xpensy — MVP Architecture & Implementation Plan
 
-Welcome to the architectural specification and implementation roadmap for **Xpesny**, a modern expense tracking application optimized for both individual use and shared micro-groups called **"Jars"**.
+Welcome to the architectural specification and implementation roadmap for **Xpesny**, a modern expense tracking application optimized for both individual use and shared micro-groups called **"collections"**.
 
 This document outlines the core technical architecture, relational database schema, validation layer, and procedural execution roadmap for the Minimum Viable Product (MVP).
 
@@ -9,7 +9,7 @@ This document outlines the core technical architecture, relational database sche
 ## 1. Tech Stack & Infrastructure
 
 - **Frontend & Meta-Framework:** Next.js (App Router), React, TypeScript
-- **Styling:** Tailwind CSS, shadcn
+- **Styling:** Tailwind CSS
 - **Backend-as-a-Service (BaaS):** Supabase (Postgres Database, GoTrue Auth, Postgres Changes for Real-time WebSockets)
 - **Validation Layer:** Zod (Runtime type-checking and form sanitation)
 
@@ -17,50 +17,7 @@ This document outlines the core technical architecture, relational database sche
 
 ## 2. Database Schema (PostgreSQL / Supabase)
 
-To support seamless switching between private solo expenses and collaborative Jars, the schema minimizes complex splitting arithmetic and handles multi-tenancy via a **nullable relational relationship** on the `expenses` table.
-
-```sql
--- 1. PROFILES (Extends Supabase Auth)
-CREATE TABLE public.profiles (
-    id UUID PRIMARY KEY REFERENCES auth.users(id) ON DELETE CASCADE,
-    display_name TEXT NOT NULL,
-    avatar_url TEXT,
-    updated_at TIMESTAMP WITH TIME ZONE DEFAULT TIMEZONE('utc'::text, NOW()) NOT NULL
-);
-
--- 2. JARS (Shared Groups)
-CREATE TABLE public.jars (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    name TEXT NOT NULL,
-    created_at TIMESTAMP WITH TIME ZONE DEFAULT TIMEZONE('utc'::text, NOW()) NOT NULL,
-    created_by UUID NOT NULL REFERENCES public.profiles(id) ON DELETE SET NULL
-);
-
--- 3. JAR MEMBERS (Many-to-Many Join Table)
-CREATE TABLE public.jar_members (
-    jar_id UUID NOT NULL REFERENCES public.jars(id) ON DELETE CASCADE,
-    user_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
-    joined_at TIMESTAMP WITH TIME ZONE DEFAULT TIMEZONE('utc'::text, NOW()) NOT NULL,
-    PRIMARY KEY (jar_id, user_id)
-);
-
--- 4. EXPENSES (Solo if jar_id is NULL)
-CREATE TABLE public.expenses (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    amount NUMERIC(12, 2) NOT NULL CHECK (amount > 0),
-    description TEXT NOT NULL,
-    category TEXT NOT NULL DEFAULT 'General',
-    user_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
-    jar_id UUID REFERENCES public.jars(id) ON DELETE CASCADE, -- NULL means Personal/Solo
-    created_at TIMESTAMP WITH TIME ZONE DEFAULT TIMEZONE('utc'::text, NOW()) NOT NULL
-);
-
--- Row Level Security (RLS) Triggers & Basic Policies
-ALTER TABLE public.profiles ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.jars ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.jar_members ENABLE ROW LEVEL SECURITY;
-ALTER TABLE public.expenses ENABLE ROW LEVEL SECURITY;
-```
+Check DB_SCHEMA doc.
 
 ## 3. Data Validation & Schema Definition (Zod)
 
@@ -98,9 +55,9 @@ export const createExpenseSchema = z.object({
       errorMap: () => ({ message: "Please select a valid category" }),
     }),
     
-  jarId: z
+  collectionId: z
     .string()
-    .uuid("Invalid Jar reference")
+    .uuid("Invalid Collection reference")
     .nullable()
     .optional(),
 });
@@ -140,7 +97,7 @@ export async function createExpenseAction(formData: FormData): Promise<ActionRes
     amount: formData.get("amount"),
     description: formData.get("description"),
     category: formData.get("category"),
-    jarId: formData.get("jarId") || null,
+    collectionId: formData.get("collectionId") || null,
   };
 
   const validationResult = createExpenseSchema.safeParse(rawFields);
@@ -155,19 +112,19 @@ export async function createExpenseAction(formData: FormData): Promise<ActionRes
 
   const validatedData = validationResult.data;
 
-  // 3. Optional Multi-tenant Check (If adding to a shared Jar)
-  if (validatedData.jarId) {
+  // 3. Optional Multi-tenant Check (If adding to a shared collection)
+  if (validatedData.collectionId) {
     const { data: participation, error: membershipError } = await supabase
-      .from("jar_members")
-      .select("jar_id")
-      .eq("jar_id", validatedData.jarId)
+      .from("collection_members")
+      .select("collection_id")
+      .eq("collection_id", validatedData.collectionId)
       .eq("user_id", user.id)
       .single();
 
     if (membershipError || !participation) {
       return {
         success: false,
-        message: "Access Denied: You are not a member of this Jar.",
+        message: "Access Denied: You are not a member of this collection.",
       };
     }
   }
@@ -178,7 +135,7 @@ export async function createExpenseAction(formData: FormData): Promise<ActionRes
     description: validatedData.description,
     category: validatedData.category,
     user_id: user.id,
-    jar_id: validatedData.jarId || null,
+    collection_id: validatedData.collectionId || null,
   });
 
   if (dbError) {
@@ -188,8 +145,8 @@ export async function createExpenseAction(formData: FormData): Promise<ActionRes
 
   // 5. Invalidate Router Caches to Force UI Update
   revalidatePath("/dashboard");
-  if (validatedData.jarId) {
-    revalidatePath(`/jars/${validatedData.jarId}`);
+  if (validatedData.collectionId) {
+    revalidatePath(`/collections/${validatedData.collectionId}`);
   }
 
   return { success: true, message: "Expense recorded successfully." };
@@ -199,23 +156,28 @@ export async function createExpenseAction(formData: FormData): Promise<ActionRes
 ## 5. Development Phases Roadmap
 
 ### Phase 1: Environment Setup & Foundation
-- [ ] Initialize Next.js app with --typescript and Tailwind configuration.
-- [ ] Spin up Supabase local environment / remote instance.
-- [ ] Deploy table migrations and enable Row Level Security (RLS).
+- [x] Initialize Next.js app with --typescript and Tailwind configuration.
+- [x] Spin up Supabase local environment / remote instance.
+- [x] Deploy table migrations and enable Row Level Security (RLS).
 - [ ] Write DB trigger functionality syncing auth.users additions into public.profiles.
 ### Phase 2: Core Authentication
 - [ ] Integrate @supabase/ssr middleware to manage sessions across server/client components.
 - [ ] Construct custom Auth pages (Sign In, Magic Link distribution).
 - [ ] Implement an onboarding user profile edit page (display_name).
 ### Phase 3: Individual Tracking Engine (Solo Mode)
-- [ ] Render primary user Dashboard view fetching expenses where jar_id IS NULL.
+- [ ] Render primary user Dashboard view fetching expenses where collection_id IS NULL.
 - [ ] Incorporate form tracking paired with our Zod-validated createExpenseAction.
 - [ ] Render transaction log lists with date grouping metrics.
-### Phase 4: Shared Collaborative "Jars"
-- [ ] Implement "New Jar Setup" mechanics (auto-creates row and inputs user as explicit member).
-- [ ] Build basic Invite mechanism (add member row by targeting matching email string).
-- [ ] Setup Jar routes (/jars/[id]) filtering expenses strictly mapping back to that parent ID.
-### Phase 5: Real-time Synchronizations
-- [ ] Attach supabase.channel() client hooks on the shared Jar views.
+### Phase 4: Shared Collaborative "collections"
+- [ ] Implement "New collection Setup" mechanics (auto-creates row and inputs user as explicit member).
+- [ ] Build invite flow: email invites via `collection_invites` (`invite_source = 'email'`), share `/invite/[token]` link; in-app invites from Connections (`invite_source = 'connection'`, `invitee_id` set) — accept → insert `collection_members` and mark invite `accepted`.
+- [ ] Setup collection routes (/collections/[id]) filtering expenses strictly mapping back to that parent ID.
+### Phase 5: Connections
+- [ ] Build Connections page: list `connections` for the current user (join `profiles` for display_name / avatar).
+- [ ] Add/remove connections (`INSERT` / `DELETE` on `connections`; prevent self-links via CHECK).
+- [ ] Invite a connection to a collection from the Connections page (create `collection_invites` row with `invite_source = 'connection'`).
+- [ ] Surface pending in-app collection invites for the logged-in user (`invitee_id = auth.uid()`).
+### Phase 6: Real-time Synchronizations
+- [ ] Attach supabase.channel() client hooks on the shared collection views.
 - [ ] Implement real-time listeners appending additions automatically into browser views.
 - [ ] Apply optimistic state rendering patterns to prevent latency feedback.
